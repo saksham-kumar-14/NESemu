@@ -17,8 +17,8 @@ public:
     CPU6502();
 
     void Reset();
-    void NMI();
-    void IRQ();
+    void NMI();     // Services an NMI immediately (use nmi_pending from hardware)
+    void IRQ();     // Services an IRQ immediately if I flag is clear (use irq_line from hardware)
     void LoadProgram(const std::vector<uint8_t>& program, uint16_t startAddr);
     void Clock();
     void Run();
@@ -28,6 +28,11 @@ public:
     }
 
     bool GetFlag(uint8_t bit);
+
+    // Interrupt lines driven by other hardware (PPU, mappers, APU).
+    // They are polled between instructions so an interrupt never splits an instruction.
+    bool nmi_pending = false;   // Edge triggered: set once per NMI, cleared when serviced
+    bool irq_line = false;      // Level triggered: stays asserted until the source acknowledges it
 
     // clock cycles
     uint8_t cycles = 0;         // The number of cycles remaining for current instruction

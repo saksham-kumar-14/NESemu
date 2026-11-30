@@ -2,11 +2,33 @@
 #include <string>
 #include <SDL2/SDL.h>
 #include "bus.h"
-#include "cpu.h"
-#include "ppu.h"
 #include "cartridge.h"
 
+// Keyboard -> NES controller 1
+static uint8_t ReadKeyboard() {
+    const Uint8* keys = SDL_GetKeyboardState(nullptr);
+    uint8_t state = 0x00;
+    if (keys[SDL_SCANCODE_X])      state |= BTN_A;
+    if (keys[SDL_SCANCODE_Z])      state |= BTN_B;
+    if (keys[SDL_SCANCODE_RSHIFT]) state |= BTN_SELECT;
+    if (keys[SDL_SCANCODE_RETURN]) state |= BTN_START;
+    if (keys[SDL_SCANCODE_UP])     state |= BTN_UP;
+    if (keys[SDL_SCANCODE_DOWN])   state |= BTN_DOWN;
+    if (keys[SDL_SCANCODE_LEFT])   state |= BTN_LEFT;
+    if (keys[SDL_SCANCODE_RIGHT])  state |= BTN_RIGHT;
+    return state;
+}
+
 int main(int argc, char* argv[]) {
+    std::string rom_path = (argc > 1) ? argv[1] : "nestest.nes";
+
+    Cartridge cart(rom_path);
+    if (!cart.romLoad) {
+        std::cerr << "Failed to load " << rom_path << "\n";
+        std::cerr << "Usage: " << argv[0] << " <rom.nes>\n";
+        return 1;
+    }
+
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         std::cerr << "SDL_Init Error: " << SDL_GetError() << "\n";
         return 1;
@@ -25,20 +47,10 @@ int main(int argc, char* argv[]) {
     );
 
     Bus bus;
-    PPU ppu;
-
-    std::string rom_path = "nestest.nes";
-    Cartridge cart(rom_path);
-
-    if (!cart.romLoad) {
-        std::cerr << "Failed to load nestest.nes! Check your ROM_DIR path.\n";
-        return 1;
-    }
-
     bus.ConnectCartridge(&cart);
-    ppu.ConnectCPU(&bus.cpu);
-    ppu.ConnectCartridge(&cart);
+    bus.Reset();
 
+    uint8_t pattern_table = 0; // TAB toggles between the left and right table
     bool running = true;
     SDL_Event event;
 
@@ -46,19 +58,28 @@ int main(int argc, char* argv[]) {
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) {
                 running = false;
+            } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+                if (event.key.keysym.sym == SDLK_ESCAPE) running = false;
+                if (event.key.keysym.sym == SDLK_TAB)    pattern_table ^= 1;
+                if (event.key.keysym.sym == SDLK_r)      bus.Reset();
             }
         }
 
-        ppu.drawDebugPatterntable(0);
-        ppu.frame_complete = true;
-        if (ppu.frame_complete) {
-            SDL_UpdateTexture(texture, nullptr, ppu.screen_pixels.data(), 256 * sizeof(uint32_t));
-            SDL_RenderClear(renderer);
-            SDL_RenderCopy(renderer, texture, nullptr, nullptr);
-            SDL_RenderPresent(renderer);
+        bus.controller[0] = ReadKeyboard();
 
-            ppu.frame_complete = false;
+        // Run the whole console until the PPU finishes a frame (~29780 CPU cycles)
+        while (!bus.ppu.frame_complete) {
+            bus.Clock();
         }
+        bus.ppu.frame_complete = false;
+
+        // Background/sprite rendering isn't implemented yet, so show the pattern table
+        bus.ppu.drawDebugPatterntable(pattern_table);
+
+        SDL_UpdateTexture(texture, nullptr, bus.ppu.screen_pixels.data(), 256 * sizeof(uint32_t));
+        SDL_RenderClear(renderer);
+        SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+        SDL_RenderPresent(renderer);
     }
 
     SDL_DestroyTexture(texture);

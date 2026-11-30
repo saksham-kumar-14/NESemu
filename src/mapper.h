@@ -1,6 +1,17 @@
 #pragma once
 #include <cstdint>
 
+// Nametable mirroring layouts.
+// HARDWARE means "use whatever the iNES header says" (fixed solder pads on the board).
+// Mappers that can switch mirroring at runtime (e.g. MMC1) return one of the others.
+enum class Mirror {
+    HARDWARE,
+    HORIZONTAL,
+    VERTICAL,
+    ONESCREEN_LO,
+    ONESCREEN_HI,
+};
+
 class Mapper {
 protected:
     uint8_t prgBanks = 0;
@@ -16,4 +27,7 @@ public:
 
     virtual bool ppuMapRead(uint16_t addr, uint32_t &mapped_addr) = 0;
     virtual bool ppuMapWrite(uint16_t addr, uint32_t &mapped_addr) = 0;
+
+    // Mirroring mode controlled by the mapper (if any)
+    virtual Mirror mirror() { return Mirror::HARDWARE; }
 };

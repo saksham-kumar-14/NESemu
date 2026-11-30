@@ -15,7 +15,7 @@ Cartridge::Cartridge(const std::string& filename) {
     std::uint8_t header[16];
     ifs.read(reinterpret_cast<char*>(header), 16);
 
-    if (header[0] != 'N' || header[1] != 'E' || header[2] != 'S' || header[3] != 0x1A) {
+    if (!ifs || header[0] != 'N' || header[1] != 'E' || header[2] != 'S' || header[3] != 0x1A) {
         std::cerr << "Invalid header\n";
         romLoad = false;
         return;
@@ -26,7 +26,8 @@ Cartridge::Cartridge(const std::string& filename) {
     std::uint8_t flag6 = header[6]; // Mirroring
     std::uint8_t flag7 = header[7];
 
-    mirror = flag6 & 0x01;
+    // Flag 6 bit 0: 0 = horizontal (vertical arrangement), 1 = vertical (horizontal arrangement)
+    mirror = (flag6 & 0x01) ? Mirror::VERTICAL : Mirror::HORIZONTAL;
 
     mapperID = ((flag7 >> 4) << 4) | (flag6 >> 4);
 
@@ -38,10 +39,21 @@ Cartridge::Cartridge(const std::string& filename) {
     // Loading program
     PRGMemory.resize(prgBanks * 1024 * 16);
     ifs.read(reinterpret_cast<char*>(PRGMemory.data()), PRGMemory.size());
-    CHRMemory.resize(chrBanks * 1024 * 8);
     if (chrBanks > 0) {
+        CHRMemory.resize(chrBanks * 1024 * 8);
         ifs.read(reinterpret_cast<char*>(CHRMemory.data()), CHRMemory.size());
+    } else {
+        // 0 CHR banks means the board has 8KB of CHR-RAM instead of ROM
+        CHRMemory.resize(1024 * 8, 0x00);
     }
+
+    if (!ifs) {
+        std::cerr << "ROM file is truncated\n";
+        romLoad = false;
+        return;
+    }
+
+    PRGRam.resize(1024 * 8, 0x00);
 
     // Deciding the mapper
     switch (mapperID) {
@@ -62,6 +74,11 @@ Cartridge::Cartridge(const std::string& filename) {
 }
 
 bool Cartridge::cpuRead(uint16_t addr, uint8_t& data) {
+    if (addr >= 0x6000 && addr <= 0x7FFF) {
+        data = PRGRam[addr & 0x1FFF];
+        return true;
+    }
+
     uint32_t mapped_addr = 0;
     // Ask the mapper to translate the address
     if (pMapper->cpuMapRead(addr, mapped_addr)) {
@@ -72,6 +89,11 @@ bool Cartridge::cpuRead(uint16_t addr, uint8_t& data) {
 }
 
 bool Cartridge::cpuWrite(uint16_t addr, uint8_t data) {
+    if (addr >= 0x6000 && addr <= 0x7FFF) {
+        PRGRam[addr & 0x1FFF] = data;
+        return true;
+    }
+
     uint32_t mapped_addr = 0;
     // Ask the mapper to translate the address
     if (pMapper->cpuMapWrite(addr, mapped_addr, data)) {
@@ -95,4 +117,9 @@ void Cartridge::ppuWrite(uint16_t addr, uint8_t data) {
     if (pMapper->ppuMapWrite(addr, mapped_addr)) {
         CHRMemory[mapped_addr] = data;
     }
+}
+
+Mirror Cartridge::GetMirror() {
+    Mirror m = pMapper ? pMapper->mirror() : Mirror::HARDWARE;
+    return (m == Mirror::HARDWARE) ? mirror : m;
 }

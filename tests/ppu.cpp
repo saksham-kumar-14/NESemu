@@ -1,13 +1,9 @@
 #include "../src/ppu.h"
-#include "../src/cpu.h"
-#include "../src/bus.h"
 #include <cstdint>
 #include <iostream>
 
 int main() {
     PPU ppu;
-    Bus bus;
-    ppu.ConnectCPU(&bus.cpu);
 
     // Test 1: VBLANK flag timing test
     // ppu starts at scanline 0 and cycle 0
@@ -54,10 +50,11 @@ int main() {
 
     // PPU is at VBLANK now but NMI is off by default
     // We write to PPUCTRL (0x0000) to flip the generate_nmi bit to 1
-    // Because we are currently in VBLANK, this should immediately trigger cpu->NMI()
+    // Because we are currently in VBLANK, this should immediately raise the PPU's NMI line
+    // (the Bus forwards it to the CPU, see tests/system.cpp)
+    ppu.nmi = false;
     ppu.cpuWrite(0x0000, 0x80);
-    // When CPU6502::NMI() runs, it sets its internal cycles variable to 8 to simulate the interrupt cost
-    if(bus.cpu.cycles == 8){
+    if(ppu.nmi){
         std::cout << "Success! Dynamic NMI Injection instantly interrupted the CPU\n";
     }else{
         std::cerr << "Failure! Dynamic NMI Injection did not interrput the CPU\n";

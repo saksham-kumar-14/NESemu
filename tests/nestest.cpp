@@ -30,6 +30,7 @@ int main() {
 
     std::string line;
     int lineNum = 1;
+    uint32_t cycle_count = 7; // nestest.log starts at CYC:7 (the reset sequence)
 
     // Run exactly 5003 times (The end of the official opcode tests)
     for (int i = 0; i < 5003; ++i) {
@@ -42,6 +43,7 @@ int main() {
         std::string expected_Y  = line.substr(line.find("Y:") + 2, 2);
         std::string expected_P  = line.substr(line.find("P:") + 2, 2);
         std::string expected_SP = line.substr(line.find("SP:") + 3, 2);
+        uint32_t expected_CYC   = std::stoul(line.substr(line.find("CYC:") + 4));
 
         // Format our CPU's current state
         char myState[128];
@@ -68,15 +70,24 @@ int main() {
             return 1;
         }
 
+        if (cycle_count != expected_CYC) {
+            std::cerr << "\nCPU CYCLE COUNT DESYNC DETECTED\n";
+            std::cerr << "Failed at instruction line: " << lineNum << "\n";
+            std::cerr << "Expected CYC: " << expected_CYC << "\n";
+            std::cerr << "Actual CYC  : " << cycle_count << "\n";
+            return 1;
+        }
+
         // Clock the CPU until the current instruction finishes
         do {
             bus.cpu.Clock();
+            cycle_count++;
         } while (bus.cpu.cycles != 0);
 
         lineNum++;
     }
 
-    std::cout << "SUCCESS! All 5003 official opcodes match nestest.log perfectly!\n";
+    std::cout << "SUCCESS! All 5003 official opcodes match nestest.log perfectly (registers and cycle counts)!\n";
     std::cout << "Log saved to my_nestest.log\n";
     return 0;
 }

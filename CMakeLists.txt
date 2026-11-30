@@ -38,6 +38,7 @@ add_nes_test(test_ram_mirroring tests/ram_mirroring.cpp)
 add_nes_test(test_mapper_000 tests/mapper_000.cpp)
 add_nes_test(test_ppu_pallete tests/pallete.cpp)
 add_nes_test(test_ppu tests/ppu.cpp)
+add_nes_test(test_system tests/system.cpp)
 
 # nes test golden log verification
 add_executable(run_nestest tests/nestest.cpp)
@@ -52,6 +53,3 @@ add_custom_command(
 # MAIN emulator app
 add_executable(nes_emulator src/render.cpp)
 target_link_libraries(nes_emulator PRIVATE nes_core PkgConfig::SDL2)
-target_compile_definitions(nes_emulator PRIVATE
-    ROM_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/"
-)

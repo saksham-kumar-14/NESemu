@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <array>
 #include <iostream>
-#include "cpu.h"
 
 class PPU {
 public:
@@ -16,12 +15,13 @@ public:
 
     void Clock();
 
+    void Reset();
+
     bool frame_complete = false;
 
-    CPU6502* cpu = nullptr;
-    void ConnectCPU(CPU6502* c){
-        cpu = c;
-    }
+    // Set when the PPU raises an NMI. The Bus forwards it to the CPU and clears it.
+    // The PPU never touches the CPU directly, so an NMI can't land mid-instruction.
+    bool nmi = false;
 
     Cartridge* cart = nullptr;
     void ConnectCartridge(Cartridge* cartridge) {
@@ -98,9 +98,32 @@ private:
     int16_t scanline = 0;
     int16_t cycle = 0;
 
-    uint8_t address_latch = 0;     // Toggles between 0 (high byte) and 1 (low byte) for 0x2006 writes
+    // Internal "loopy" registers (named after the person who documented them).
+    // 15-bit layout: yyy NN YYYYY XXXXX
+    //                |   |  |     +---- coarse X scroll (tile column, 0-31)
+    //                |   |  +---------- coarse Y scroll (tile row, 0-29)
+    //                |   +------------- nametable select (X bit, Y bit)
+    //                +----------------- fine Y scroll (pixel row inside tile, 0-7)
+    union LoopyRegister {
+        struct {
+            uint16_t coarse_x : 5;
+            uint16_t coarse_y : 5;
+            uint16_t nametable_x : 1;
+            uint16_t nametable_y : 1;
+            uint16_t fine_y : 3;
+            uint16_t unused : 1;
+        };
+        uint16_t reg = 0x0000;
+    };
+
+    LoopyRegister vram_addr;       // v: current VRAM address (used by 0x2007 and by rendering)
+    LoopyRegister tram_addr;       // t: temporary VRAM address (top-left of the screen to draw)
+    uint8_t fine_x = 0x00;         // x: fine X scroll (pixel column inside tile, 0-7)
+    uint8_t address_latch = 0;     // w: shared first/second write toggle for 0x2005 and 0x2006
     uint8_t ppu_data_buffer = 0x00;// Essential 1-byte read delay buffer for 0x2007
-    uint16_t ppu_address = 0x0000; // Constructed 14-bit VRAM address pointer
+
+    // Maps 0x2000 - 0x2FFF into the 2KB nametable array according to the cartridge mirroring
+    uint16_t mirrorNametable(uint16_t addr);
 
     // Sub-Bus VRAM Access Helpers
     // Used inside cpuRead/cpuWrite to read/write from PPU space (Pattern tables, Nametables, Palettes)

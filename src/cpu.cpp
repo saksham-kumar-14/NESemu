@@ -26,6 +26,8 @@ void CPU6502::Reset(){
     Y = 0;
     SP = 0xFD;      // The stack lives in memory page 1 (`0x0100` - `0x01FF`).
     P = 0x24;
+    nmi_pending = false;
+    irq_line = false;
 
     uint16_t lo = bus->cpuRead(0xFFFC);
     uint16_t hi = bus->cpuRead(0xFFFD);
@@ -35,7 +37,7 @@ void CPU6502::Reset(){
 void CPU6502::NMI() {
     bus->cpuWrite(0x0100 + SP--, (PC >> 8) & 0xFF);
     bus->cpuWrite(0x0100 + SP--, PC & 0xFF);
-    bus->cpuWrite(0x0100 + SP--, P | U); // Set Unused flag, but not Break flag
+    bus->cpuWrite(0x0100 + SP--, (P | U) & ~B); // Hardware interrupts push B = 0
 
     SetFlag(I, true);
 
@@ -50,7 +52,7 @@ void CPU6502::IRQ() {
     if (!GetFlag(I)) {
         bus->cpuWrite(0x0100 + SP--, (PC >> 8) & 0xFF);
         bus->cpuWrite(0x0100 + SP--, PC & 0xFF);
-        bus->cpuWrite(0x0100 + SP--, P | U); // Set Unused flag, but not Break flag
+        bus->cpuWrite(0x0100 + SP--, (P | U) & ~B); // Hardware interrupts push B = 0
 
         SetFlag(I, true);
 
@@ -91,11 +93,19 @@ std::string CPU6502::GetDebugString() {
 
 void CPU6502::Clock(){
     if(cycles == 0){
-        // DIAGNOSTIC LOGGING
-        // std::cout << GetDebugString() << "\n";
         // if cycle is 0 => previous instruction is finished
-        uint8_t opcode = bus->cpuRead(PC++);
-        cycles = Execute(opcode);
+        // Interrupts are only serviced on instruction boundaries
+        if (nmi_pending) {
+            nmi_pending = false;
+            NMI();
+        } else if (irq_line && !GetFlag(I)) {
+            IRQ();
+        } else {
+            // DIAGNOSTIC LOGGING
+            // std::cout << GetDebugString() << "\n";
+            uint8_t opcode = bus->cpuRead(PC++);
+            cycles = Execute(opcode);
+        }
     }
     --cycles;
     ++total_cycles;

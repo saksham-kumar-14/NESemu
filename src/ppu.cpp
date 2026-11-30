@@ -2,9 +2,25 @@
 #include <cstdint>
 
 PPU::PPU() {
+    Reset();
+}
+
+void PPU::Reset() {
     ctrl.reg = 0x00;
     mask.reg = 0x00;
     status.reg = 0x00;
+    oam_addr = 0x00;
+
+    vram_addr.reg = 0x0000;
+    tram_addr.reg = 0x0000;
+    fine_x = 0x00;
+    address_latch = 0;
+    ppu_data_buffer = 0x00;
+
+    scanline = 0;
+    cycle = 0;
+    frame_complete = false;
+    nmi = false;
 
     nametable.fill(0x00);
     pallete_table.fill(0x00);
@@ -19,12 +35,13 @@ void PPU::cpuWrite(uint16_t addr, uint8_t data) {
             uint8_t prev_generate_nmi = ctrl.generate_nmi;
             ctrl.reg = data;
 
-            // if prev NMI is ON, we are in VBLANK
-            // trigger an immediate execution interrupt
+            // Bits 0-1 also pick the base nametable inside t
+            tram_addr.nametable_x = ctrl.nametable_x;
+            tram_addr.nametable_y = ctrl.nametable_y;
+
+            // Turning NMI on while already in VBLANK raises an NMI right away
             if(prev_generate_nmi == 0 and ctrl.generate_nmi == 1 and status.vertical_blank == 1){
-                if(cpu != nullptr){
-                    cpu->NMI();
-                }
+                nmi = true;
             }
             break;
         }
@@ -46,28 +63,39 @@ void PPU::cpuWrite(uint16_t addr, uint8_t data) {
             break;
 
         case 0x0005: // 0x2005: PPUSCROLL
-            // fine scrolling implementation
+            if (address_latch == 0) {
+                // First write: X scroll. Upper 5 bits = tile column, lower 3 = pixel inside tile
+                fine_x = data & 0x07;
+                tram_addr.coarse_x = data >> 3;
+                address_latch = 1;
+            } else {
+                // Second write: Y scroll. Upper 5 bits = tile row, lower 3 = pixel row inside tile
+                tram_addr.fine_y = data & 0x07;
+                tram_addr.coarse_y = data >> 3;
+                address_latch = 0;
+            }
             break;
 
         case 0x0006: // 0x2006: PPUADDR
             if (address_latch == 0) {
-                // First write: High Byte. Clean out bits 14 & 15 immediately.
-                ppu_address = ((data & 0x3F) << 8) | (ppu_address & 0x00FF);
+                // First write: High Byte (only 6 bits, bit 14 of t gets cleared)
+                tram_addr.reg = ((data & 0x3F) << 8) | (tram_addr.reg & 0x00FF);
                 address_latch = 1;
             } else {
-                // Second write: Low Byte
-                ppu_address = (ppu_address & 0xFF00) | data;
+                // Second write: Low Byte, then t is copied into v
+                tram_addr.reg = (tram_addr.reg & 0xFF00) | data;
+                vram_addr = tram_addr;
                 address_latch = 0;
             }
             break;
 
         case 0x0007: // 0x2007: PPUDATA
             // Force mask to 14-bit PPU range right here to prevent downstream array overflow
-            ppuWrite(ppu_address & 0x3FFF, data);
+            ppuWrite(vram_addr.reg & 0x3FFF, data);
 
             // Auto-increment pointer
-            ppu_address += (ctrl.increment_mode ? 32 : 1);
-            ppu_address &= 0x3FFF; // Keep the actual register bound to 14-bit space
+            vram_addr.reg += (ctrl.increment_mode ? 32 : 1);
+            vram_addr.reg &= 0x3FFF; // Keep the actual register bound to 14-bit space
             break;
     }
 }
@@ -105,20 +133,22 @@ uint8_t PPU::cpuRead(uint16_t addr) {
 
         case 0x0007: // 0x2007: PPUDATA
             // Clean the address pointer to ensure clear routing
-            uint16_t clean_addr = ppu_address & 0x3FFF;
-
-            data = ppu_data_buffer;
-
-            //update the delay buffer with current VRAM data
-            ppu_data_buffer = ppuRead(clean_addr);
+            uint16_t clean_addr = vram_addr.reg & 0x3FFF;
 
             if (clean_addr >= 0x3F00) {
+                // Palette reads are not delayed, but the buffer still gets
+                // filled with the nametable byte "underneath" the palette
                 data = ppuRead(clean_addr);
+                ppu_data_buffer = ppuRead(clean_addr - 0x1000);
+            } else {
+                // Everything else returns last read's value, then refills the buffer
+                data = ppu_data_buffer;
+                ppu_data_buffer = ppuRead(clean_addr);
             }
 
             // auto increment the address pointer
-            ppu_address += (ctrl.increment_mode ? 32 : 1);
-            ppu_address &= 0x3FFF; // Maintain 14-bit bounds
+            vram_addr.reg += (ctrl.increment_mode ? 32 : 1);
+            vram_addr.reg &= 0x3FFF; // Maintain 14-bit bounds
             break;
     }
     return data;
@@ -136,12 +166,8 @@ uint8_t PPU::ppuRead(uint16_t addr) {
         return 0x00;
     }
     else if (addr >= 0x2000 && addr <= 0x3EFF) {
-        // Nametable Space (Mirrored down to internal 2KB array size)
-        addr &= 0x0FFF;
-
-        // Actual nametable mirroring layout handling (Horizontal/Vertical)
-        // should eventually be processed here or sent to the cartridge mapper logic.
-        return nametable[addr & 0x07FF];
+        // Nametable Space (4 logical screens folded onto 2KB of physical VRAM)
+        return nametable[mirrorNametable(addr)];
     }
     else if (addr >= 0x3F00 && addr <= 0x3FFF) {
         // Palette Address space mirroring rule
@@ -169,8 +195,7 @@ void PPU::ppuWrite(uint16_t addr, uint8_t data) {
         }
     }
     else if (addr >= 0x2000 && addr <= 0x3EFF) {
-        addr &= 0x0FFF;
-        nametable[addr & 0x07FF] = data;
+        nametable[mirrorNametable(addr)] = data;
     }
     else if (addr >= 0x3F00 && addr <= 0x3FFF) {
         addr &= 0x001F;
@@ -181,6 +206,26 @@ void PPU::ppuWrite(uint16_t addr, uint8_t data) {
 
         pallete_table[addr] = data;
     }
+}
+
+uint16_t PPU::mirrorNametable(uint16_t addr) {
+    // 0x3000 - 0x3EFF mirrors 0x2000 - 0x2EFF, so keep the low 12 bits.
+    // Logical layout:  [0: 0x2000][1: 0x2400]
+    //                  [2: 0x2800][3: 0x2C00]
+    addr &= 0x0FFF;
+    uint16_t screen = addr / 0x0400;   // which logical nametable (0-3)
+    uint16_t offset = addr & 0x03FF;   // byte inside that nametable
+
+    Mirror mode = (cart != nullptr) ? cart->GetMirror() : Mirror::VERTICAL;
+    uint16_t bank = 0;                 // which physical 1KB bank (0 or 1)
+    switch (mode) {
+        case Mirror::VERTICAL:     bank = screen & 0x01;        break; // 0,1,0,1 (side-scrollers)
+        case Mirror::HORIZONTAL:   bank = (screen >> 1) & 0x01; break; // 0,0,1,1 (vertical scrollers)
+        case Mirror::ONESCREEN_LO: bank = 0;                    break;
+        case Mirror::ONESCREEN_HI: bank = 1;                    break;
+        default:                   bank = screen & 0x01;        break;
+    }
+    return bank * 0x0400 + offset;
 }
 
 void PPU::Clock() {
@@ -200,8 +245,8 @@ void PPU::Clock() {
     if(scanline == 241 and cycle == 1){
         status.vertical_blank = 1;  // VBLANK STARTS!!!!!
 
-        if(ctrl.generate_nmi and cpu != nullptr) {
-            cpu->NMI();
+        if(ctrl.generate_nmi) {
+            nmi = true;
         }
     }
 
