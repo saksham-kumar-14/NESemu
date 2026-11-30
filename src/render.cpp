@@ -34,7 +34,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     SDL_Window* window = SDL_CreateWindow(
-        "NES Emulator - Pattern Table Debug",
+        "NESemu",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         256 * 3, 240 * 3, SDL_WINDOW_SHOWN
     );
@@ -45,12 +45,21 @@ int main(int argc, char* argv[]) {
         SDL_TEXTUREACCESS_STREAMING,
         256, 240
     );
+    SDL_Texture* pattern_texture = SDL_CreateTexture(
+        renderer,
+        SDL_PIXELFORMAT_ARGB8888,
+        SDL_TEXTUREACCESS_STREAMING,
+        128, 128
+    );
 
     Bus bus;
     bus.ConnectCartridge(&cart);
     bus.Reset();
 
-    uint8_t pattern_table = 0; // TAB toggles between the left and right table
+    // TAB cycles: game screen -> pattern table 0 -> pattern table 1 -> game screen
+    // P cycles the palette used to colour the pattern table view
+    enum View { GAME, PATTERN_0, PATTERN_1 } view = GAME;
+    uint8_t debug_palette = 0;
     bool running = true;
     SDL_Event event;
 
@@ -60,7 +69,8 @@ int main(int argc, char* argv[]) {
                 running = false;
             } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
                 if (event.key.keysym.sym == SDLK_ESCAPE) running = false;
-                if (event.key.keysym.sym == SDLK_TAB)    pattern_table ^= 1;
+                if (event.key.keysym.sym == SDLK_TAB)    view = View((view + 1) % 3);
+                if (event.key.keysym.sym == SDLK_p)      debug_palette = (debug_palette + 1) % 4;
                 if (event.key.keysym.sym == SDLK_r)      bus.Reset();
             }
         }
@@ -73,15 +83,19 @@ int main(int argc, char* argv[]) {
         }
         bus.ppu.frame_complete = false;
 
-        // Background/sprite rendering isn't implemented yet, so show the pattern table
-        bus.ppu.drawDebugPatterntable(pattern_table);
-
-        SDL_UpdateTexture(texture, nullptr, bus.ppu.screen_pixels.data(), 256 * sizeof(uint32_t));
         SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+        if (view == GAME) {
+            SDL_UpdateTexture(texture, nullptr, bus.ppu.screen_pixels.data(), 256 * sizeof(uint32_t));
+            SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+        } else {
+            bus.ppu.drawDebugPatterntable(view == PATTERN_0 ? 0 : 1, debug_palette);
+            SDL_UpdateTexture(pattern_texture, nullptr, bus.ppu.pattern_pixels.data(), 128 * sizeof(uint32_t));
+            SDL_RenderCopy(renderer, pattern_texture, nullptr, nullptr);
+        }
         SDL_RenderPresent(renderer);
     }
 
+    SDL_DestroyTexture(pattern_texture);
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

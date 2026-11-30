@@ -116,7 +116,7 @@ An NTSC frame is **262 scanlines × 341 dots = 89,342 PPU ticks**, which is abou
 
 ```text
 scanline   0 ─┐
-   ...        │ visible scanlines: the PPU would draw pixels here (not implemented yet)
+   ...        │ visible scanlines: fetch tiles, draw one background pixel per dot
 scanline 239 ─┘
 scanline 240    post-render: idle
 scanline 241    dot 1: VBLANK flag set; if PPUCTRL bit 7 is on, raise NMI
@@ -172,10 +172,10 @@ Interrupts are only serviced **between instructions**. Hardware interrupts push 
 | Unofficial opcodes | Not yet |
 | CPU memory map, PPU register routing, OAM DMA, controllers | Done |
 | PPU registers, loopy `v/t/x/w`, VRAM/palette/OAM, mirroring, VBLANK/NMI timing | Done |
-| Background rendering (tile fetch, shifters, scroll increments) | **Next step** |
-| Sprite rendering, sprite-0 hit, overflow | Not yet |
+| Background rendering (tile fetch, shifters, scrolling, attributes, clipping, odd-frame skip) | Done |
+| Sprite rendering, sprite-0 hit, overflow | **Next step** |
 | APU (sound) | Not yet: `$4000-$4017` writes are ignored |
 | Mappers 1/2/3/4 | Not yet |
 
-Until background rendering lands, the frontend shows the pattern table (`TAB` switches between
-the left and right table) while the full system runs underneath.
+The frontend shows the game screen. `TAB` cycles to the pattern-table debug views, and `P` changes
+the palette used for them.

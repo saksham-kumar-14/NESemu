@@ -28,10 +28,10 @@ Build targets:
 ```
 
 Keys: arrows = D-pad, `X` = A, `Z` = B, `Enter` = Start, `Right Shift` = Select,
-`R` = reset, `Tab` = switch the debug pattern table, `Esc` = quit.
+`R` = reset, `Tab` = cycle game / pattern table 0 / pattern table 1, `P` = change the pattern
+table palette, `Esc` = quit.
 
-The emulator runs the whole system in real time. Until background rendering is implemented, the
-window shows the cartridge's pattern table instead of the game screen.
+Backgrounds render, but sprites don't yet. Only mapper 0 ROMs load.
 
 ## Tests
 
@@ -48,6 +48,7 @@ same on every push and PR to `main`.
 | `test_ppu_pallete` | `tests/pallete.cpp` | Palette write/read through `$2006/$2007` |
 | `test_ppu` | `tests/ppu.cpp` | VBLANK set at 241,1, cleared on `$2002` read, PPUCTRL NMI during VBLANK |
 | `test_system` | `tests/system.cpp` | Everything wired together: PPU register mirrors through the bus, horizontal and vertical mirroring, CHR-RAM, PRG-RAM, controller shifting, OAM DMA (copy and CPU halt), CPU:PPU 1:3 clock with VBLANK NMI, NMI deferred to an instruction boundary, shared `$2005/$2006` latch |
+| `test_ppu_render` | `tests/ppu_render.cpp` | Builds a scene in CHR-RAM and VRAM, renders frames and checks pixels: attribute palettes, fine X scroll, coarse X crossing into the next nametable, PPUCTRL nametable select, Y scroll, left-column clipping, rendering off, greyscale |
 | `run_nestest` | `tests/nestest.cpp` | See below |
 
 ### nestest

@@ -39,6 +39,7 @@ add_nes_test(test_mapper_000 tests/mapper_000.cpp)
 add_nes_test(test_ppu_pallete tests/pallete.cpp)
 add_nes_test(test_ppu tests/ppu.cpp)
 add_nes_test(test_system tests/system.cpp)
+add_nes_test(test_ppu_render tests/ppu_render.cpp)
 
 # nes test golden log verification
 add_executable(run_nestest tests/nestest.cpp)

@@ -28,7 +28,11 @@ public:
         cart = cartridge;
     }
 
+    // Finished picture, ARGB8888, written one pixel per dot on visible scanlines
     std::array<uint32_t, 256 * 240> screen_pixels{};
+
+    // Debug view of one 128x128 pattern table (16x16 tiles), see drawDebugPatterntable()
+    std::array<uint32_t, 128 * 128> pattern_pixels{};
 
     static constexpr uint32_t NES_SYSTEM_PALETTE[64] = {
         0xFF545454, 0xFF001E74, 0xFF081090, 0xFF300088, 0xFF440064, 0xFF5C0030, 0xFF540400, 0xFF3C1800,
@@ -41,8 +45,9 @@ public:
         0xFFCCD278, 0xFFB4DE78, 0xFFA8E290, 0xFF98E2B4, 0xFFA0D6E4, 0xFFA0A2A0, 0xFF000000, 0xFF000000
     };
 
-    // Pass 0 for the Left pattern table, 1 for the Right pattern table
-    void drawDebugPatterntable(uint8_t table_index);
+    // Pass 0 for the Left pattern table, 1 for the Right pattern table.
+    // Draws into pattern_pixels using background palette `palette` (0-3).
+    void drawDebugPatterntable(uint8_t table_index, uint8_t palette = 0);
 
 private:
     std::array<uint8_t, 2048> nametable;        // 2KB Internal VRAM for Nametables (enough for 2 physical screens)
@@ -97,6 +102,30 @@ private:
     // Internal Timing Clocks & Interface Tracking Latches
     int16_t scanline = 0;
     int16_t cycle = 0;
+    bool odd_frame = false;        // NTSC skips one dot on odd frames while rendering
+
+    // Background rendering pipeline.
+    // Every 8 dots the PPU fetches the next tile's data into these latches...
+    uint8_t  bg_next_tile_id = 0x00;     // nametable byte: which tile
+    uint8_t  bg_next_tile_attrib = 0x00; // 2-bit palette number from the attribute table
+    uint8_t  bg_next_tile_lsb = 0x00;    // pattern low bitplane row
+    uint8_t  bg_next_tile_msb = 0x00;    // pattern high bitplane row
+    // ...then loads them into the low byte of 16-bit shifters. The high byte holds the
+    // tile being drawn right now; one bit shifts out per dot, fine_x picks which bit.
+    uint16_t bg_shifter_pattern_lo = 0x0000;
+    uint16_t bg_shifter_pattern_hi = 0x0000;
+    uint16_t bg_shifter_attrib_lo  = 0x0000;
+    uint16_t bg_shifter_attrib_hi  = 0x0000;
+
+    bool renderingEnabled() const { return mask.render_background || mask.render_sprites; }
+    void incrementScrollX();       // coarse X++, wrap into the horizontal nametable
+    void incrementScrollY();       // fine Y++, carry into coarse Y, wrap into the vertical nametable
+    void transferAddressX();       // v.horizontal bits = t.horizontal bits
+    void transferAddressY();       // v.vertical bits = t.vertical bits
+    void loadBackgroundShifters(); // next tile latches -> low byte of shifters
+    void updateShifters();         // shift everything left by one pixel
+    void fetchBackground();        // the 8-dot nametable/attribute/pattern fetch cycle
+    void renderPixel();            // compose and write screen_pixels for the current dot
 
     // Internal "loopy" registers (named after the person who documented them).
     // 15-bit layout: yyy NN YYYYY XXXXX

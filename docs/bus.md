@@ -102,7 +102,8 @@ button:  A     B     Select  Start  Up   Down   Left  Right     (enum Button in 
 4. The upper bits of the result are `0x40` (open bus), which some games check for.
 
 Default keyboard mapping in `render.cpp`: arrows = D-pad, `X` = A, `Z` = B, `Enter` = Start,
-`Right Shift` = Select, `R` = reset, `Tab` = switch the debug pattern table, `Esc` = quit.
+`Right Shift` = Select, `R` = reset, `Tab` = cycle game / pattern table 0 / pattern table 1,
+`P` = change the pattern table palette, `Esc` = quit.
 
 ## What's still missing here
 
