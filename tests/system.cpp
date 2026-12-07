@@ -133,19 +133,19 @@ void test_oam_dma() {
 
     for (int i = 0; i < 256; ++i) bus.cpuWrite(0x0200 + i, (uint8_t)(i ^ 0x5A));
     bus.cpuWrite(0x2003, 0x00);
-    bus.cpuWrite(0x4014, 0x02);
+    bus.cpuWrite(0x4014, 0x02);  // as if the previous instruction wrote $4014
 
-    // DMA takes 513-514 CPU cycles = ~1542 master ticks. Run a bit more.
-    uint32_t cpu_cycles_before = bus.cpu.total_cycles;
-    for (int i = 0; i < 514 * 3; ++i) bus.Clock();
-    // CPU must have been halted for the whole transfer
-    assert(bus.cpu.total_cycles - cpu_cycles_before <= 1);
+    // Next step: one NOP (2 cycles), then the CPU halts for the 513/514-cycle DMA
+    uint16_t cycles = bus.cpu.Step();
+    assert(cycles == 2 + 513 || cycles == 2 + 514);
 
     for (int i = 0; i < 256; ++i) {
         bus.cpuWrite(0x2003, (uint8_t)i);
-        assert(bus.cpuRead(0x2004) == (uint8_t)(i ^ 0x5A));
+        uint8_t expected = (uint8_t)(i ^ 0x5A);
+        if (i % 4 == 2) expected &= 0xE3;   // attribute bytes have no bits 2-4
+        assert(bus.cpuRead(0x2004) == expected);
     }
-    std::cout << ">> OAM DMA copies 256 bytes and halts the CPU\n";
+    std::cout << ">> OAM DMA copies 256 bytes and halts the CPU for 513/514 cycles\n";
     std::remove("dma.nes");
 }
 
@@ -156,44 +156,65 @@ void test_clock_and_nmi() {
     bus.ConnectCartridge(&cart);
     bus.Reset();
     assert(bus.cpu.PC == 0x8000);
+    assert(bus.cpu.total_cycles == 7);   // reset sequence
 
     bus.cpuWrite(0x2000, 0x80); // enable NMI on VBLANK
     uint8_t sp_before = bus.cpu.SP;
 
-    // One frame = 341 * 262 master ticks; CPU gets 1/3 of them
-    uint32_t cpu_before = bus.cpu.total_cycles;
-    while (!bus.ppu.frame_complete) bus.Clock();
-    uint32_t cpu_ran = bus.cpu.total_cycles - cpu_before;
-    assert(cpu_ran >= 29780 && cpu_ran <= 29782);
-
+    while (!bus.ppu.frame_complete) bus.Step();
+    bus.ppu.frame_complete = false;
     // NMI fired at VBLANK and pushed PC + P (3 bytes)
     assert((uint8_t)(sp_before - bus.cpu.SP) == 3);
     // Pushed status has B clear and U set
     uint8_t pushed_p = bus.cpuRead(0x0100 + (uint8_t)(bus.cpu.SP + 1));
     assert((pushed_p & 0x10) == 0);
     assert((pushed_p & 0x20) != 0);
-    std::cout << ">> Master clock runs CPU at 1/3 PPU rate and delivers VBLANK NMI\n";
+
+    // One frame = 341 * 262 PPU dots = 29780.67 CPU cycles.
+    // Step() runs whole instructions, so each end of the measurement can overshoot by one.
+    uint64_t cpu_before = bus.cpu.total_cycles;
+    while (!bus.ppu.frame_complete) bus.Step();
+    uint64_t cpu_ran = bus.cpu.total_cycles - cpu_before;
+    assert(cpu_ran >= 29780 - 7 && cpu_ran <= 29781 + 7);
+    assert(bus.cpu_cycles == bus.cpu.total_cycles);
+    std::cout << ">> CPU drives 3 PPU dots per cycle and VBLANK NMI is delivered\n";
     std::remove("nmi.nes");
 }
 
-void test_nmi_waits_for_instruction_boundary() {
+void test_nmi_polled_before_last_cycle() {
     Bus bus;
-    // JMP $0000 (3 cycles) in RAM forever; NMI vector reads 0 without a cart
+    // JMP $0000 (3 cycles) in RAM forever
     bus.cpuWrite(0x0000, 0x4C);
     bus.cpuWrite(0x0001, 0x00);
     bus.cpuWrite(0x0002, 0x00);
     bus.cpu.PC = 0x0000;
 
-    bus.cpu.Clock(); // fetch + execute JMP, 2 cycles remain
-    assert(bus.cpu.cycles == 2);
+    assert(bus.cpu.Step() == 3);
+    // An NMI that shows up after an instruction's last cycle began was not seen by
+    // that instruction's interrupt poll, so one more instruction runs first.
     bus.cpu.nmi_pending = true;
-    bus.cpu.Clock();
-    bus.cpu.Clock();
-    assert(bus.cpu.nmi_pending); // not taken mid-instruction
-    bus.cpu.Clock();             // boundary: NMI serviced now
+    uint8_t sp = bus.cpu.SP;
+    assert(bus.cpu.Step() == 3);
+    assert(bus.cpu.PC == 0x0000 && bus.cpu.SP == sp);
+    assert(bus.cpu.nmi_pending);
+    // That instruction polled it, so now the 7-cycle NMI sequence runs
+    assert(bus.cpu.Step() == 7);
     assert(!bus.cpu.nmi_pending);
-    assert(bus.cpu.cycles == 7); // 8 cycle sequence, one already spent
-    std::cout << ">> NMI is deferred to the next instruction boundary\n";
+    assert((uint8_t)(sp - bus.cpu.SP) == 3);
+    std::cout << ">> Interrupts are polled before an instruction's last cycle\n";
+}
+
+void test_open_bus() {
+    Bus bus;
+    // Nothing is mapped at $5000 without a cartridge: the last bus value comes back
+    bus.cpuWrite(0x0000, 0xA7);
+    assert(bus.cpuRead(0x0000) == 0xA7);
+    assert(bus.cpuRead(0x5000) == 0xA7);
+    // Controller reads only drive bit 0; bits 5-7 are open bus
+    bus.cpuWrite(0x0000, 0x40);
+    bus.cpuRead(0x0000);
+    assert((bus.cpuRead(0x4016) & 0xE0) == 0x40);
+    std::cout << ">> Unmapped reads return CPU open bus\n";
 }
 
 void test_scroll_latch_shared() {
@@ -220,7 +241,8 @@ int main() {
     test_controller();
     test_oam_dma();
     test_clock_and_nmi();
-    test_nmi_waits_for_instruction_boundary();
+    test_nmi_polled_before_last_cycle();
+    test_open_bus();
     test_scroll_latch_shared();
     std::cout << "All system tests passed!\n";
     return 0;

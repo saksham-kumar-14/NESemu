@@ -57,24 +57,35 @@ public:
     void cpuWrite(uint16_t addr, uint8_t data);
     uint8_t cpuRead(uint16_t addr);
 
-    // Power-on / reset button
+    // Power on: everything back to its initial state
     void Reset();
+    // Reset button: CPU and PPU registers reset, RAM/VRAM/cartridge RAM survive
+    void SoftReset();
 
-    // One master clock tick = one PPU dot. The CPU runs every 3rd tick.
-    void Clock();
+    // Runs the console for one CPU instruction (or interrupt / DMA).
+    // The CPU drives time: each of its cycles calls tick().
+    void Step();
 
-    uint64_t system_clock = 0; // Total master ticks since reset
+    // One CPU cycle of everything that isn't the CPU: 3 PPU dots, NMI handoff.
+    // Called by the CPU before each of its bus accesses.
+    void tick();
+
+    // Called by the CPU after each instruction: performs an OAM DMA requested by a $4014 write
+    void RunPendingDMA();
+
+    uint64_t cpu_cycles = 0;   // CPU cycles since reset (DMA needs get/put parity)
+
+    bool nmi_line_prev = false; // PPU NMI output at the previous sample (edge detection)
+
+    // Last value seen on the CPU data bus. Reads from unmapped addresses return it.
+    uint8_t open_bus = 0x00;
 
 private:
     // Controller shift registers, loaded from `controller` while strobe is high
     std::array<uint8_t, 2> controller_shift{};
     bool controller_strobe = false;
 
-    // OAM DMA state
-    bool dma_transfer = false;  // A DMA is in progress (CPU is halted)
-    bool dma_dummy = true;      // Still waiting to line up on an even CPU cycle
+    // OAM DMA request from a $4014 write
+    bool dma_request = false;
     uint8_t dma_page = 0x00;    // Source page (0xXX00 - 0xXXFF)
-    uint8_t dma_addr = 0x00;    // Byte offset inside the page
-    uint8_t dma_data = 0x00;    // Byte read on the last "get" cycle
-    uint64_t cpu_cycle = 0;     // CPU cycles since reset (DMA needs get/put parity)
 };

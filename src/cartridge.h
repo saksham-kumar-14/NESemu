@@ -1,4 +1,3 @@
-// cartridge.h
 #pragma once
 #include <vector>
 #include <string>
@@ -9,11 +8,13 @@
 class Cartridge {
 public:
     bool romLoad = false;
-    std::uint8_t mapperID = 0;
-    Mirror mirror = Mirror::HORIZONTAL; // Hardware mirroring from the iNES header
+    std::uint16_t mapperID = 0;
+    Mirror mirror = Mirror::HORIZONTAL; // Hardware mirroring from the header
+    bool nes2 = false;                  // header is NES 2.0 (otherwise iNES)
+    bool battery = false;               // PRG-RAM is battery backed: saved to a .sav file
 
-    std::uint8_t prgBanks = 0; // Stored to pass to mapper
-    std::uint8_t chrBanks = 0; // Stored to pass to mapper
+    std::uint16_t prgBanks = 0; // 16KB units, passed to the mapper
+    std::uint16_t chrBanks = 0; // 8KB units (0 = CHR-RAM), passed to the mapper
 
     std::shared_ptr<Mapper> pMapper; // Polymorphic pointer to the active mapper
 
@@ -31,6 +32,16 @@ public:
     uint8_t ppuRead(uint16_t addr);
     void ppuWrite(uint16_t addr, uint8_t data);
 
-    // Effective nametable mirroring (mapper override, else header)
+    // Effective nametable mirroring (four-screen wiring, else mapper, else header)
     Mirror GetMirror();
+
+    // Mapper hooks, forwarded by the Bus and PPU
+    bool irqState() { return pMapper->irqState(); }
+    void cpuClock() { pMapper->cpuClock(); }
+    void ppuAddress(uint16_t addr, uint64_t dot) { pMapper->ppuAddress(addr, dot); }
+
+    // Battery-backed RAM lives in "<rom name>.sav" next to the ROM.
+    // It is loaded automatically; call SaveBattery() when the game exits.
+    std::string savePath;
+    bool SaveBattery();
 };

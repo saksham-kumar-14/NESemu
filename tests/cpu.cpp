@@ -51,8 +51,8 @@ void test_nmi() {
     bus.cpu.PC = 0x8000;
     bus.cpu.NMI();
 
-    // NMI takes 8 cycles, and PC should now be 0x8100
-    assert(bus.cpu.cycles == 8);
+    // NMI takes 7 cycles, and PC should now be 0x8100
+    assert(bus.cpu.cycles == 7);
     assert(bus.cpu.PC == 0x8100);
 
     // Clock out the NMI pseudo-instruction cycles

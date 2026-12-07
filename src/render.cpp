@@ -71,7 +71,7 @@ int main(int argc, char* argv[]) {
                 if (event.key.keysym.sym == SDLK_ESCAPE) running = false;
                 if (event.key.keysym.sym == SDLK_TAB)    view = View((view + 1) % 3);
                 if (event.key.keysym.sym == SDLK_p)      debug_palette = (debug_palette + 1) % 4;
-                if (event.key.keysym.sym == SDLK_r)      bus.Reset();
+                if (event.key.keysym.sym == SDLK_r)      bus.SoftReset();
             }
         }
 
@@ -79,7 +79,7 @@ int main(int argc, char* argv[]) {
 
         // Run the whole console until the PPU finishes a frame (~29780 CPU cycles)
         while (!bus.ppu.frame_complete) {
-            bus.Clock();
+            bus.Step();
         }
         bus.ppu.frame_complete = false;
 
@@ -93,6 +93,11 @@ int main(int argc, char* argv[]) {
             SDL_RenderCopy(renderer, pattern_texture, nullptr, nullptr);
         }
         SDL_RenderPresent(renderer);
+    }
+
+    // Battery-backed games (Zelda, Final Fantasy...) keep their save in PRG-RAM
+    if (cart.battery && cart.SaveBattery()) {
+        std::cout << "Saved " << cart.savePath << "\n";
     }
 
     SDL_DestroyTexture(pattern_texture);

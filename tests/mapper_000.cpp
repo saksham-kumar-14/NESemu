@@ -1,4 +1,3 @@
-// tests.cpp
 #include "../src/mapper_000.h"
 #include "../src/bus.h"
 #include "../src/cpu.h"

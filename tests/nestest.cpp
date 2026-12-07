@@ -32,18 +32,20 @@ int main() {
     int lineNum = 1;
     uint32_t cycle_count = 7; // nestest.log starts at CYC:7 (the reset sequence)
 
-    // Run exactly 5003 times (The end of the official opcode tests)
-    for (int i = 0; i < 5003; ++i) {
-        std::getline(logFile, line);
+    // Every line of the log: 5003 lines of official opcodes, then the unofficial ones
+    while (std::getline(logFile, line)) {
+        if (line.size() < 48) continue;
+        // Register columns start at 48; search from there so disassembly text can't match
+        const size_t regs = 48;
 
         // Dynamically extract the expected state from the golden log
         std::string expected_PC = line.substr(0, 4);
-        std::string expected_A  = line.substr(line.find("A:") + 2, 2);
-        std::string expected_X  = line.substr(line.find("X:") + 2, 2);
-        std::string expected_Y  = line.substr(line.find("Y:") + 2, 2);
-        std::string expected_P  = line.substr(line.find("P:") + 2, 2);
-        std::string expected_SP = line.substr(line.find("SP:") + 3, 2);
-        uint32_t expected_CYC   = std::stoul(line.substr(line.find("CYC:") + 4));
+        std::string expected_A  = line.substr(line.find("A:", regs) + 2, 2);
+        std::string expected_X  = line.substr(line.find("X:", regs) + 2, 2);
+        std::string expected_Y  = line.substr(line.find("Y:", regs) + 2, 2);
+        std::string expected_P  = line.substr(line.find("P:", regs) + 2, 2);
+        std::string expected_SP = line.substr(line.find("SP:", regs) + 3, 2);
+        uint32_t expected_CYC   = std::stoul(line.substr(line.find("CYC:", regs) + 4));
 
         // Format our CPU's current state
         char myState[128];
@@ -87,7 +89,8 @@ int main() {
         lineNum++;
     }
 
-    std::cout << "SUCCESS! All 5003 official opcodes match nestest.log perfectly (registers and cycle counts)!\n";
+    std::cout << "SUCCESS! All " << (lineNum - 1)
+              << " lines of nestest.log match (official + unofficial opcodes, registers and cycle counts)!\n";
     std::cout << "Log saved to my_nestest.log\n";
     return 0;
 }

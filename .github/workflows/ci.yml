@@ -28,3 +28,12 @@ jobs:
         run: |
           cd build
           ctest --output-on-failure
+
+      - name: Cache accuracy test ROMs
+        uses: actions/cache@v4
+        with:
+          path: build/test-roms
+          key: nes-test-roms-95d8f621ae55cee0d09b91519a8989ae0e64753b
+
+      - name: Run accuracy test ROMs
+        run: bash tests/test_roms.sh build/nes_testrom build/test-roms

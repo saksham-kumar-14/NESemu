@@ -1,6 +1,10 @@
-// cartridge.cpp
 #include "cartridge.h"
 #include "mapper_000.h"
+#include "mapper_001.h"
+#include "mapper_002.h"
+#include "mapper_003.h"
+#include "mapper_004.h"
+#include "mapper_007.h"
 #include <fstream>
 #include <iostream>
 
@@ -21,15 +25,40 @@ Cartridge::Cartridge(const std::string& filename) {
         return;
     }
 
+    std::uint8_t flag6 = header[6]; // Mirroring, battery, trainer, four-screen, mapper low nibble
+    std::uint8_t flag7 = header[7]; // Mapper high nibble, NES 2.0 identifier
+
+    // NES 2.0 marks itself with bits 2-3 of flag 7 = 0b10. It extends iNES with more mapper
+    // bits and bigger ROM sizes in bytes 8-9.
+    nes2 = (flag7 & 0x0C) == 0x08;
+
+    // Old dumping tools wrote text like "DiskDude!" into bytes 7-15. For an iNES header
+    // with junk in bytes 12-15, flag 7 is unreliable, so ignore its mapper nibble.
+    bool junk = !nes2 && (header[12] || header[13] || header[14] || header[15]);
+    if (junk) flag7 = 0;
+
     prgBanks = header[4];
     chrBanks = header[5];
-    std::uint8_t flag6 = header[6]; // Mirroring
-    std::uint8_t flag7 = header[7];
+    mapperID = (flag7 & 0xF0) | (flag6 >> 4);
+    if (nes2) {
+        mapperID |= (header[8] & 0x0F) << 8;
+        // Byte 9 holds the high bits of the sizes (the exponent form, 0xF, isn't supported)
+        if ((header[9] & 0x0F) == 0x0F || (header[9] & 0xF0) == 0xF0) {
+            std::cerr << "NES 2.0 exponent ROM sizes are not supported\n";
+            romLoad = false;
+            return;
+        }
+        prgBanks |= (header[9] & 0x0F) << 8;
+        chrBanks |= (header[9] & 0xF0) << 4;
+    }
 
-    // Flag 6 bit 0: 0 = horizontal (vertical arrangement), 1 = vertical (horizontal arrangement)
-    mirror = (flag6 & 0x01) ? Mirror::VERTICAL : Mirror::HORIZONTAL;
+    // Flag 6 bit 0: 0 = horizontal (vertical arrangement), 1 = vertical (horizontal arrangement).
+    // Bit 3 overrides both: the board has its own extra VRAM for four separate nametables.
+    if (flag6 & 0x08)      mirror = Mirror::FOUR_SCREEN;
+    else if (flag6 & 0x01) mirror = Mirror::VERTICAL;
+    else                   mirror = Mirror::HORIZONTAL;
 
-    mapperID = ((flag7 >> 4) << 4) | (flag6 >> 4);
+    battery = flag6 & 0x02;
 
     bool trainer = flag6 & 0x04;
     if (trainer) {
@@ -37,17 +66,17 @@ Cartridge::Cartridge(const std::string& filename) {
     }
 
     // Loading program
-    PRGMemory.resize(prgBanks * 1024 * 16);
+    PRGMemory.resize((size_t)prgBanks * 1024 * 16);
     ifs.read(reinterpret_cast<char*>(PRGMemory.data()), PRGMemory.size());
     if (chrBanks > 0) {
-        CHRMemory.resize(chrBanks * 1024 * 8);
+        CHRMemory.resize((size_t)chrBanks * 1024 * 8);
         ifs.read(reinterpret_cast<char*>(CHRMemory.data()), CHRMemory.size());
     } else {
         // 0 CHR banks means the board has 8KB of CHR-RAM instead of ROM
         CHRMemory.resize(1024 * 8, 0x00);
     }
 
-    if (!ifs) {
+    if (!ifs || prgBanks == 0) {
         std::cerr << "ROM file is truncated\n";
         romLoad = false;
         return;
@@ -57,20 +86,44 @@ Cartridge::Cartridge(const std::string& filename) {
 
     // Deciding the mapper
     switch (mapperID) {
-        case 0:
-            pMapper = std::make_shared<Mapper_000>(prgBanks, chrBanks);
-            break;
-        // case 1:
-        //     pMapper = std::make_shared<Mapper_001>(prgBanks, chrBanks);
-        //     break;
+        case 0: pMapper = std::make_shared<Mapper_000>(prgBanks, chrBanks); break;  // NROM
+        case 1: pMapper = std::make_shared<Mapper_001>(prgBanks, chrBanks); break;  // MMC1
+        case 2: pMapper = std::make_shared<Mapper_002>(prgBanks, chrBanks); break;  // UxROM
+        case 3: pMapper = std::make_shared<Mapper_003>(prgBanks, chrBanks); break;  // CNROM
+        case 4: pMapper = std::make_shared<Mapper_004>(prgBanks, chrBanks); break;  // MMC3
+        case 7: pMapper = std::make_shared<Mapper_007>(prgBanks, chrBanks); break;  // AxROM
         default:
             std::cerr << "Mapper " << (int)mapperID << " not supported yet!\n";
             romLoad = false; // Fail load if mapper is unknown
             return;
     }
 
+    if (battery) {
+        // "game.nes" -> "game.sav"
+        size_t dot = filename.find_last_of('.');
+        size_t slash = filename.find_last_of("/\\");
+        bool has_ext = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+        savePath = (has_ext ? filename.substr(0, dot) : filename) + ".sav";
+
+        std::ifstream save(savePath, std::ios::binary);
+        if (save.is_open()) {
+            save.read(reinterpret_cast<char*>(PRGRam.data()), PRGRam.size());
+        }
+    }
+
     romLoad = true;
     ifs.close();
+}
+
+bool Cartridge::SaveBattery() {
+    if (!romLoad || !battery || savePath.empty()) return false;
+    std::ofstream save(savePath, std::ios::binary | std::ios::trunc);
+    if (!save.is_open()) {
+        std::cerr << "Could not write save file " << savePath << "\n";
+        return false;
+    }
+    save.write(reinterpret_cast<const char*>(PRGRam.data()), PRGRam.size());
+    return (bool)save;
 }
 
 bool Cartridge::cpuRead(uint16_t addr, uint8_t& data) {
@@ -97,8 +150,7 @@ bool Cartridge::cpuWrite(uint16_t addr, uint8_t data) {
     uint32_t mapped_addr = 0;
     // Ask the mapper to translate the address
     if (pMapper->cpuMapWrite(addr, mapped_addr, data)) {
-        // NROM is read-only, but later mappers (like PRG RAM) might allow writes here:
-        // PRGMemory[mapped_addr] = data;
+        // Mapper register write (bank switching etc.); PRG-ROM itself is never written
         return true;
     }
     return false;
@@ -120,6 +172,8 @@ void Cartridge::ppuWrite(uint16_t addr, uint8_t data) {
 }
 
 Mirror Cartridge::GetMirror() {
+    // Four-screen boards are wired that way; the mapper's mirroring control does nothing
+    if (mirror == Mirror::FOUR_SCREEN) return mirror;
     Mirror m = pMapper ? pMapper->mirror() : Mirror::HARDWARE;
     return (m == Mirror::HARDWARE) ? mirror : m;
 }

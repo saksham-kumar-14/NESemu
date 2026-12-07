@@ -1,10 +1,9 @@
-// mapper_000.h
 #pragma once
 #include "mapper.h"
 
 class Mapper_000 : public Mapper {
 public:
-    Mapper_000(uint8_t prgBanks, uint8_t chrBanks) : Mapper(prgBanks, chrBanks) {}
+    Mapper_000(uint16_t prgBanks, uint16_t chrBanks) : Mapper(prgBanks, chrBanks) {}
 
     bool cpuMapRead(uint16_t addr, uint32_t &mapped_addr) override {
         if (addr >= 0x8000 && addr <= 0xFFFF) {

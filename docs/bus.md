@@ -32,54 +32,78 @@ $8000-$FFFF   cartridge PRG-ROM (through the mapper)
 
 ```cpp
 uint8_t Bus::cpuRead(uint16_t addr) {
-    if (cart loaded && cart->cpuRead(addr, data)) return data;  // 1. cartridge gets first pick
-    else if (addr <= 0x1FFF) return RAM[addr & 0x07FF];        // 2. RAM + mirrors
-    else if (addr <= 0x3FFF) return ppu.cpuRead(addr & 0x7);   // 3. PPU regs + mirrors
-    else if (addr == 0x4016 || 0x4017) ... controllers          // 4. I/O
-    return 0x00;                                                // unmapped
+    uint8_t data = open_bus;                                        // nothing answers -> last bus value
+    if (cart loaded && cart->cpuRead(addr, data)) ...               // 1. cartridge gets first pick
+    else if (addr <= 0x1FFF) data = RAM[addr & 0x07FF];            // 2. RAM + mirrors
+    else if (addr <= 0x3FFF) data = ppu.cpuRead(addr & 0x7);       // 3. PPU regs + mirrors
+    else if (addr == 0x4016 || 0x4017) data = (open_bus & 0xE0) | bit;  // 4. controllers
+    open_bus = data;
+    return data;
 }
 ```
 
 The cartridge goes first because some mappers watch addresses outside `$6000-$FFFF`. `cpuWrite`
 follows the same order and also handles `$4014` (DMA) and `$4016` (strobe).
 
-**Note:** reading `$2002` or `$2007` has side effects (it clears VBLANK, resets the latch, and
-advances the VRAM address). Debugging tools should not read through `cpuRead` on those addresses.
+### CPU open bus
 
-## Master clock
+The data bus keeps the last value that was on it. `open_bus` is updated by every read and write,
+and an address nothing responds to returns it. Controller reads only drive bit 0, so the top bits
+come from open bus. That's why games usually see `$40` or `$41`: the `$40` is left over from the
+high byte of the address `$4016`.
+
+**Note:** reading `$2002` or `$2007` has side effects (it clears VBLANK, resets the latch, and
+advances the VRAM address). Debugging tools should use `ppu.peek(addr)` for PPU memory instead
+of going through `cpuRead`.
+
+## CPU cycles: `tick()`
+
+The CPU drives time (see [README](README.md#how-time-moves-the-cpu-drives-the-clock)). Before every bus access it
+calls `Bus::tick()`, which runs one CPU cycle of everything else:
 
 ```cpp
-void Bus::Clock() {
-    ppu.Clock();                         // 1 PPU dot every tick
-    if (system_clock % 3 == 0) {         // 1 CPU cycle every 3 ticks
-        if (dma_transfer) { ...one DMA cycle... }
-        else              cpu.Clock();
-        cpu_cycle++;
-    }
-    if (ppu.nmi) { ppu.nmi = false; cpu.nmi_pending = true; }
-    system_clock++;
+void Bus::tick() {
+    ppu.Clock();                                   // dot 1
+    bool nmi_line = ppu.nmiOutput();               // VBLANK && PPUCTRL.7
+    if (nmi_line && !nmi_line_prev) cpu.nmi_pending = true;   // rising edge
+    nmi_line_prev = nmi_line;
+    cart->cpuClock();                              // mappers that count CPU cycles (MMC1)
+    cpu.irq_line = cart->irqState();               // mapper IRQ is a level (MMC3)
+    cpu.PollInterrupts();                          // what the CPU will act on after this instruction
+    ppu.Clock();                                   // dot 2
+    ppu.Clock();                                   // dot 3
+    cpu_cycles++;
 }
 ```
 
-NTSC ratio: PPU 5.369 MHz : CPU 1.790 MHz = 3 : 1. One frame is 89,342 ticks, or about 29,781 CPU cycles.
-`tests/system.cpp` checks this number.
+NTSC ratio: PPU 5.369 MHz : CPU 1.790 MHz = 3 : 1. One frame is 89,342 dots, about 29,781 CPU cycles.
 
-`Bus::Reset()` resets the PPU and the CPU, sets `cpu.cycles = 7` for the reset sequence, and clears
-the DMA and controller state.
+**Why sample NMI one dot in?** The exact dot is what the `ppu_vbl_nmi` test ROMs measure. With
+the sample after dot 1, all ten pass. Those tests cover NMI timing, suppression by `$2002`
+reads, and turning NMI on and off around the moment VBLANK starts and ends.
+
+`Bus::Step()` runs one `cpu.Step()`. The frontend loops `while (!ppu.frame_complete) bus.Step();`.
+
+| | `Bus::Reset()` (power on) | `Bus::SoftReset()` (reset button) |
+|-|---------------------------|-----------------------------------|
+| PPU | everything cleared | registers cleared, VRAM/OAM/palettes kept |
+| CPU | `Reset()` | `SoftReset()` (SP − 3, I set) |
+| RAM | kept (the constructor zeroes it) | kept |
+| Both | then tick 7 cycles (reset sequence) | |
 
 ## OAM DMA (`$4014`)
 
 Games keep their sprite table (64 sprites × 4 bytes) in a RAM page, usually `$0200-$02FF`.
 Writing the page number to `$4014` copies it into the PPU's OAM much faster than 256 writes to `$2004`.
 
+The write only sets `dma_request`. The CPU halts before its next instruction, and
+`RunPendingDMA()` (called at the end of `cpu.Step()`) does the whole copy, ticking through the CPU
+so the PPU keeps running:
+
 ```text
-write $4014 = $02
-  -> dma_page = $02, dma_addr = 0, dma_transfer = true, dma_dummy = true
-CPU is now halted. On every CPU cycle:
-  dma_dummy:            wait until an odd cycle (1 or 2 idle cycles)
-  even cycle ("get"):   dma_data = cpuRead($0200 + dma_addr)
-  odd cycle  ("put"):   ppu.cpuWrite(OAMDATA, dma_data); dma_addr++
-  dma_addr wraps to 0:  done, CPU resumes
+1 cycle          halt
++1 cycle         if needed, so the reads ("get") land on even cycles
+256 x 2 cycles   get: read $XX00+i   put: write it to $2004
 Total: 513 or 514 CPU cycles
 ```
 
@@ -99,15 +123,14 @@ button:  A     B     Select  Start  Up   Down   Left  Right     (enum Button in 
    from `controller[]`. On the falling edge they are frozen.
 3. Each read of `$4016` (pad 1) or `$4017` (pad 2) returns the next bit in bit 0, starting with A.
    After 8 reads the register returns 1s, like an official pad.
-4. The upper bits of the result are `0x40` (open bus), which some games check for.
+4. Bits 5-7 of the result come from CPU open bus, usually `$40` (see [CPU open bus](#cpu-open-bus)). Some games check for this.
 
 Default keyboard mapping in `render.cpp`: arrows = D-pad, `X` = A, `Z` = B, `Enter` = Start,
-`Right Shift` = Select, `R` = reset, `Tab` = cycle game / pattern table 0 / pattern table 1,
+`Right Shift` = Select, `R` = reset button (soft reset), `Tab` = cycle game / pattern table 0 / pattern table 1,
 `P` = change the pattern table palette, `Esc` = quit.
 
 ## What's still missing here
 
-- **APU** at `$4000-$4017`: needs to be added as `Bus::apu`, clocked once per CPU cycle, with its
-  frame-counter IRQ wired to `cpu.irq_line`.
-- **Open bus**: unmapped reads return 0 instead of the last value on the bus.
+- **APU** at `$4000-$4017`: needs to be added as `Bus::apu`, clocked once per CPU cycle. Its
+  frame-counter IRQ gets OR-ed with the mapper's IRQ into `cpu.irq_line`.
 - **DMC DMA** cycle stealing (part of the APU).

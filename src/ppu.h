@@ -15,12 +15,17 @@ public:
 
     void Clock();
 
-    void Reset();
+    void Reset();       // Power on: clear everything
+    void SoftReset();   // Reset button: registers cleared, VRAM/OAM/palettes kept
 
     bool frame_complete = false;
 
-    // Set when the PPU raises an NMI. The Bus forwards it to the CPU and clears it.
-    // The PPU never touches the CPU directly, so an NMI can't land mid-instruction.
+    // The PPU's /NMI output is a level: asserted while VBLANK is set AND PPUCTRL bit 7 is on.
+    // The Bus samples it once per CPU cycle and the CPU reacts to a rising edge, so turning
+    // NMI off, or reading $2002, right after VBLANK starts can still cancel the NMI.
+    bool nmiOutput() const { return status.vertical_blank && ctrl.generate_nmi; }
+
+    // Set whenever nmiOutput() rises (debug/tests only; the Bus uses nmiOutput()).
     bool nmi = false;
 
     Cartridge* cart = nullptr;
@@ -45,12 +50,21 @@ public:
         0xFFCCD278, 0xFFB4DE78, 0xFFA8E290, 0xFF98E2B4, 0xFFA0D6E4, 0xFFA0A2A0, 0xFF000000, 0xFF000000
     };
 
+    // Current beam position (for debuggers and tests)
+    int currentScanline() const { return scanline; }
+    int currentDot() const { return cycle; }
+
+    // Reads PPU memory ($0000-$3FFF) without any side effects. For debuggers and tools.
+    uint8_t peek(uint16_t addr) { return ppuRead(addr); }
+
     // Pass 0 for the Left pattern table, 1 for the Right pattern table.
     // Draws into pattern_pixels using background palette `palette` (0-3).
     void drawDebugPatterntable(uint8_t table_index, uint8_t palette = 0);
 
 private:
-    std::array<uint8_t, 2048> nametable;        // 2KB Internal VRAM for Nametables (enough for 2 physical screens)
+    // Nametable VRAM: the console has 2KB (2 screens). The other 2KB is only used by
+    // four-screen cartridges, which carry extra VRAM on the board.
+    std::array<uint8_t, 4096> nametable;
     std::array<uint8_t, 32> pallete_table;      // 32 Bytes for Palettes (0x3F00 - 0x3FFF)
     std::array<uint8_t, 256> oam_memory;        // 256 Bytes of Object Attribute Memory for Sprites (64 sprites * 4 bytes each)
 
@@ -103,6 +117,8 @@ private:
     int16_t scanline = 0;
     int16_t cycle = 0;
     bool odd_frame = false;        // NTSC skips one dot on odd frames while rendering
+    bool skip_odd_dot = false;     // latched at dot 338 of the pre-render line
+    bool suppress_vbl = false;     // $2002 was read on the dot before VBLANK: skip setting it
 
     // Background rendering pipeline.
     // Every 8 dots the PPU fetches the next tile's data into these latches...
@@ -116,6 +132,30 @@ private:
     uint16_t bg_shifter_pattern_hi = 0x0000;
     uint16_t bg_shifter_attrib_lo  = 0x0000;
     uint16_t bg_shifter_attrib_hi  = 0x0000;
+
+    // Sprite pipeline: OAM is scanned at dot 257 for sprites on the NEXT line,
+    // up to 8 are kept, and their pattern rows are fetched on dots 257-320.
+    struct SpriteEntry {
+        uint8_t y;          // top - 1
+        uint8_t tile;       // tile index (8x16: bit 0 picks the pattern table)
+        uint8_t attribute;  // 76543210: V-flip, H-flip, priority (1 = behind bg), unused x3, palette x2
+        uint8_t x;          // left edge
+    };
+    std::array<SpriteEntry, 8> sprite_scanline{}; // sprites found for the next line
+    uint8_t sprite_count = 0;                     // how many entries of sprite_scanline are used
+    bool sprite_zero_on_line = false;             // OAM sprite 0 is among them (for sprite-0 hit)
+    std::array<uint8_t, 8> sprite_pattern_lo{};   // pattern rows, already flipped horizontally,
+    std::array<uint8_t, 8> sprite_pattern_hi{};   // bit 7 = leftmost pixel
+
+    // Result of evaluation for the next line, swapped into sprite_scanline at dot 257
+    std::array<SpriteEntry, 8> next_sprites{};
+    uint8_t next_sprite_count = 0;
+    bool next_sprite_zero = false;
+    int overflow_dot = -1;         // dot on this line where the overflow flag gets set, or -1
+
+    void evaluateSprites();        // dot 65: find up to 8 sprites for the next scanline
+    void fetchSprite(int phase);   // dots 257-320: one of the 8 sprite slots' fetches (8 dots each)
+    uint16_t spritePatternAddress(int slot);
 
     bool renderingEnabled() const { return mask.render_background || mask.render_sprites; }
     void incrementScrollX();       // coarse X++, wrap into the horizontal nametable
@@ -151,6 +191,16 @@ private:
     uint8_t address_latch = 0;     // w: shared first/second write toggle for 0x2005 and 0x2006
     uint8_t ppu_data_buffer = 0x00;// Essential 1-byte read delay buffer for 0x2007
 
+    // PPU open bus ("decay register"): the PPU's CPU-facing data bus holds the last value
+    // written or read. Write-only registers read back from it. A bit that isn't refreshed
+    // for about 600ms decays to 0.
+    static constexpr uint32_t IO_DECAY_FRAMES = 36;  // ~600ms at 60fps
+    uint8_t io_latch = 0x00;
+    std::array<uint32_t, 8> io_refresh_frame{};      // frame each bit was last refreshed
+    uint32_t frame_count = 0;
+    uint8_t ioLatch();                               // current value, after decay
+    void refreshIoLatch(uint8_t value, uint8_t bits);
+
     // Maps 0x2000 - 0x2FFF into the 2KB nametable array according to the cartridge mirroring
     uint16_t mirrorNametable(uint16_t addr);
 
@@ -158,4 +208,13 @@ private:
     // Used inside cpuRead/cpuWrite to read/write from PPU space (Pattern tables, Nametables, Palettes)
     uint8_t ppuRead(uint16_t addr);
     void ppuWrite(uint16_t addr, uint8_t data);
+
+    // Real accesses on the PPU's address bus: same as ppuRead/ppuWrite, but the cartridge
+    // also sees the address (MMC3 counts scanlines from it). Rendering fetches and $2007
+    // use these; debug views use ppuRead so they don't disturb the mapper.
+    uint8_t busRead(uint16_t addr);
+    void busWrite(uint16_t addr, uint8_t data);
+    void addressOnBus(uint16_t addr);
+
+    uint64_t dot_count = 0;        // PPU dots since power on (timestamps for the mapper)
 };

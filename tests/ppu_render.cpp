@@ -1,6 +1,3 @@
-// Background rendering tests: builds a known scene in VRAM, renders full frames,
-// and checks individual pixels in ppu.screen_pixels.
-//
 // Scene (vertical mirroring, so $2000 and $2400 are side by side):
 //   nametable 0: every tile is tile 1 (solid colour 1)
 //                attribute: top-left 16x16 area (2x2 tiles) uses palette 1, rest palette 0
