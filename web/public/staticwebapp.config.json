@@ -1,0 +1,9 @@
+{
+  "mimeTypes": {
+    ".wasm": "application/wasm",
+    ".nes": "application/octet-stream"
+  },
+  "globalHeaders": {
+    "X-Content-Type-Options": "nosniff"
+  }
+}

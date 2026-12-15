@@ -206,4 +206,4 @@ Hardware interrupts push the status byte with `B = 0` and `U = 1`. `BRK` and `PH
 | APU (sound) (Phase 5) | **Next step** |
 
 The frontend shows the game screen. `TAB` cycles to the pattern-table debug views, and `P` changes
-the palette used for them.
+the palette used for them.s
