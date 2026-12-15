@@ -55,10 +55,6 @@ void CPU6502::SoftReset(){
     PC = (hi << 8) | lo;
 }
 
-// ---------------------------------------------------------------------------
-// Cycles and bus access
-// ---------------------------------------------------------------------------
-
 void CPU6502::Tick() {
     bus->tick();
     total_cycles++;
@@ -162,10 +158,7 @@ uint16_t CPU6502::addrWrite(Mode mode) {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Interrupts
-// ---------------------------------------------------------------------------
-
 void CPU6502::interrupt(uint16_t vector, bool brk) {
     if (brk) {
         fetch();            // BRK skips a padding byte (opcode fetch was the first cycle)
@@ -208,10 +201,6 @@ void CPU6502::IRQ() {
         cycles = 7;
     }
 }
-
-// ---------------------------------------------------------------------------
-// Running
-// ---------------------------------------------------------------------------
 
 uint16_t CPU6502::Step() {
     uint64_t start = total_cycles;
@@ -280,19 +269,13 @@ std::string CPU6502::GetDebugString() {
     return std::string(buffer);
 }
 
-// ---------------------------------------------------------------------------
-// Instructions
-//
 // Every helper performs the real bus cycles of the instruction, so cycle counts
 // come out of the accesses themselves (opcode fetch already happened in Step).
 // Register and flag updates go after the last access: interrupts are polled at
 // the start of the last cycle, which is why CLI/SEI/PLP take effect one
 // instruction late for IRQs, like on hardware.
-// ---------------------------------------------------------------------------
-
 void CPU6502::Execute(uint8_t opcode){
 
-    // ---------- flag / ALU helpers ----------
     auto ZN = [&](uint8_t v) {
         SetFlag(Z, v == 0);
         SetFlag(N, v & 0x80);
@@ -326,7 +309,6 @@ void CPU6502::Execute(uint8_t opcode){
         return v;
     };
 
-    // ---------- instruction shapes ----------
     // Read: operand byte goes to `op`
     auto R = [&](Mode mode, auto op) { op(read(addrRead(mode))); };
     // Write: stores `value`
@@ -380,7 +362,6 @@ void CPU6502::Execute(uint8_t opcode){
         write(target, value);
     };
 
-    // ---------- operations used by several opcodes ----------
     auto LDA = [&](uint8_t v) { A = v; ZN(A); };
     auto LDX = [&](uint8_t v) { X = v; ZN(X); };
     auto LDY = [&](uint8_t v) { Y = v; ZN(Y); };
@@ -407,7 +388,6 @@ void CPU6502::Execute(uint8_t opcode){
 
     switch(opcode) {
 
-        // ================= LOAD / STORE =================
         case 0xA9: R(IMM, LDA); break;
         case 0xA5: R(ZP0, LDA); break;
         case 0xB5: R(ZPX, LDA); break;
@@ -445,7 +425,6 @@ void CPU6502::Execute(uint8_t opcode){
         case 0x94: W(ZPX, Y); break;
         case 0x8C: W(ABS, Y); break;
 
-        // ================= TRANSFERS =================
         case 0xAA: IMP([&]{ X = A; ZN(X); }); break;   // TAX
         case 0xA8: IMP([&]{ Y = A; ZN(Y); }); break;   // TAY
         case 0x8A: IMP([&]{ A = X; ZN(A); }); break;   // TXA
@@ -453,7 +432,6 @@ void CPU6502::Execute(uint8_t opcode){
         case 0x9A: IMP([&]{ SP = X; });       break;   // TXS
         case 0xBA: IMP([&]{ X = SP; ZN(X); }); break;  // TSX
 
-        // ================= ARITHMETIC / LOGIC =================
         case 0x69: R(IMM, ADC); break;
         case 0x65: R(ZP0, ADC); break;
         case 0x75: R(ZPX, ADC); break;
@@ -502,7 +480,6 @@ void CPU6502::Execute(uint8_t opcode){
         case 0x24: R(ZP0, BIT); break;
         case 0x2C: R(ABS, BIT); break;
 
-        // ================= COMPARE =================
         case 0xC9: R(IMM, CMP); break;
         case 0xC5: R(ZP0, CMP); break;
         case 0xD5: R(ZPX, CMP); break;
@@ -520,7 +497,6 @@ void CPU6502::Execute(uint8_t opcode){
         case 0xC4: R(ZP0, CPY); break;
         case 0xCC: R(ABS, CPY); break;
 
-        // ================= INC / DEC =================
         case 0xE6: RMW(ZP0, INC); break;
         case 0xF6: RMW(ZPX, INC); break;
         case 0xEE: RMW(ABS, INC); break;
@@ -535,7 +511,6 @@ void CPU6502::Execute(uint8_t opcode){
         case 0xCA: IMP([&]{ X--; ZN(X); }); break;     // DEX
         case 0x88: IMP([&]{ Y--; ZN(Y); }); break;     // DEY
 
-        // ================= SHIFTS =================
         case 0x0A: RMW(ACC, asl); break;
         case 0x06: RMW(ZP0, asl); break;
         case 0x16: RMW(ZPX, asl); break;
@@ -560,7 +535,6 @@ void CPU6502::Execute(uint8_t opcode){
         case 0x6E: RMW(ABS, ror); break;
         case 0x7E: RMW(ABX, ror); break;
 
-        // ================= BRANCHES =================
         case 0x90: BRANCH(!GetFlag(C)); break;  // BCC
         case 0xB0: BRANCH( GetFlag(C)); break;  // BCS
         case 0xF0: BRANCH( GetFlag(Z)); break;  // BEQ
@@ -570,7 +544,6 @@ void CPU6502::Execute(uint8_t opcode){
         case 0x50: BRANCH(!GetFlag(V)); break;  // BVC
         case 0x70: BRANCH( GetFlag(V)); break;  // BVS
 
-        // ================= STACK =================
         case 0x48: read(PC); push(A); break;                      // PHA
         case 0x08: read(PC); push(P | B | U); break;              // PHP pushes B = 1
         case 0x68: {                                              // PLA
@@ -588,7 +561,7 @@ void CPU6502::Execute(uint8_t opcode){
             break;
         }
 
-        // ================= JUMPS / SUBROUTINES =================
+        // Jumps
         case 0x4C: PC = fetch16(); break;                         // JMP abs
         case 0x6C: {                                              // JMP (ind)
             uint16_t ptr = fetch16();
@@ -628,7 +601,6 @@ void CPU6502::Execute(uint8_t opcode){
         }
         case 0x00: interrupt(0xFFFE, true); break;                // BRK
 
-        // ================= FLAGS =================
         case 0x18: IMP([&]{ SetFlag(C, false); }); break;   // CLC
         case 0x38: IMP([&]{ SetFlag(C, true);  }); break;   // SEC
         case 0x58: IMP([&]{ SetFlag(I, false); }); break;   // CLI

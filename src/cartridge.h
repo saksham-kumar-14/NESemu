@@ -22,7 +22,8 @@ public:
     std::vector<std::uint8_t> CHRMemory;   // CHR-ROM, or 8KB of CHR-RAM when the header says 0 banks
     std::vector<std::uint8_t> PRGRam;      // 8KB work/save RAM at 0x6000 - 0x7FFF
 
-    Cartridge(const std::string& filename);
+    Cartridge(const std::string& filename);             // load a .nes file (and its .sav)
+    Cartridge(const std::uint8_t* data, size_t size);   // load from memory (e.g. in a browser)
 
     // CPU Bus Methods
     bool cpuRead(uint16_t addr, uint8_t& data);
@@ -44,4 +45,7 @@ public:
     // It is loaded automatically; call SaveBattery() when the game exits.
     std::string savePath;
     bool SaveBattery();
+
+private:
+    bool load(const std::uint8_t* data, size_t size);   // parse an iNES / NES 2.0 image
 };

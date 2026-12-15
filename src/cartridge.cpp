@@ -5,24 +5,56 @@
 #include "mapper_003.h"
 #include "mapper_004.h"
 #include "mapper_007.h"
+#include <cstring>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 
 Cartridge::Cartridge(const std::string& filename) {
-    std::ifstream ifs(filename, std::ios::binary);
-    if (!ifs.is_open()) {
+    std::ifstream file(filename, std::ios::binary);
+    if (!file.is_open()) {
         std::cerr << "Failed to open ROM: " << filename << '\n';
         romLoad = false;
         return;
     }
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+    if (!load(bytes.data(), bytes.size())) return;
+
+    if (battery) {
+        // "game.nes" -> "game.sav"
+        size_t dot = filename.find_last_of('.');
+        size_t slash = filename.find_last_of("/\\");
+        bool has_ext = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+        savePath = (has_ext ? filename.substr(0, dot) : filename) + ".sav";
+
+        std::ifstream save(savePath, std::ios::binary);
+        if (save.is_open()) {
+            save.read(reinterpret_cast<char*>(PRGRam.data()), PRGRam.size());
+        }
+    }
+}
+
+Cartridge::Cartridge(const std::uint8_t* data, size_t size) {
+    load(data, size);
+}
+
+bool Cartridge::load(const std::uint8_t* data, size_t size) {
+    romLoad = false;
+
+    // Reads `count` bytes from the image into `dest`; false if the image is too short
+    size_t pos = 0;
+    auto take = [&](void* dest, size_t count) {
+        if (pos + count > size) return false;
+        std::memcpy(dest, data + pos, count);
+        pos += count;
+        return true;
+    };
 
     std::uint8_t header[16];
-    ifs.read(reinterpret_cast<char*>(header), 16);
-
-    if (!ifs || header[0] != 'N' || header[1] != 'E' || header[2] != 'S' || header[3] != 0x1A) {
+    if (!take(header, 16) || header[0] != 'N' || header[1] != 'E' || header[2] != 'S' || header[3] != 0x1A) {
         std::cerr << "Invalid header\n";
-        romLoad = false;
-        return;
+        return false;
     }
 
     std::uint8_t flag6 = header[6]; // Mirroring, battery, trainer, four-screen, mapper low nibble
@@ -45,8 +77,7 @@ Cartridge::Cartridge(const std::string& filename) {
         // Byte 9 holds the high bits of the sizes (the exponent form, 0xF, isn't supported)
         if ((header[9] & 0x0F) == 0x0F || (header[9] & 0xF0) == 0xF0) {
             std::cerr << "NES 2.0 exponent ROM sizes are not supported\n";
-            romLoad = false;
-            return;
+            return false;
         }
         prgBanks |= (header[9] & 0x0F) << 8;
         chrBanks |= (header[9] & 0xF0) << 4;
@@ -62,24 +93,23 @@ Cartridge::Cartridge(const std::string& filename) {
 
     bool trainer = flag6 & 0x04;
     if (trainer) {
-        ifs.ignore(512);
+        pos += 512;
     }
 
     // Loading program
     PRGMemory.resize((size_t)prgBanks * 1024 * 16);
-    ifs.read(reinterpret_cast<char*>(PRGMemory.data()), PRGMemory.size());
+    bool complete = take(PRGMemory.data(), PRGMemory.size());
     if (chrBanks > 0) {
         CHRMemory.resize((size_t)chrBanks * 1024 * 8);
-        ifs.read(reinterpret_cast<char*>(CHRMemory.data()), CHRMemory.size());
+        complete = complete && take(CHRMemory.data(), CHRMemory.size());
     } else {
         // 0 CHR banks means the board has 8KB of CHR-RAM instead of ROM
         CHRMemory.resize(1024 * 8, 0x00);
     }
 
-    if (!ifs || prgBanks == 0) {
+    if (!complete || prgBanks == 0) {
         std::cerr << "ROM file is truncated\n";
-        romLoad = false;
-        return;
+        return false;
     }
 
     PRGRam.resize(1024 * 8, 0x00);
@@ -94,25 +124,11 @@ Cartridge::Cartridge(const std::string& filename) {
         case 7: pMapper = std::make_shared<Mapper_007>(prgBanks, chrBanks); break;  // AxROM
         default:
             std::cerr << "Mapper " << (int)mapperID << " not supported yet!\n";
-            romLoad = false; // Fail load if mapper is unknown
-            return;
-    }
-
-    if (battery) {
-        // "game.nes" -> "game.sav"
-        size_t dot = filename.find_last_of('.');
-        size_t slash = filename.find_last_of("/\\");
-        bool has_ext = dot != std::string::npos && (slash == std::string::npos || dot > slash);
-        savePath = (has_ext ? filename.substr(0, dot) : filename) + ".sav";
-
-        std::ifstream save(savePath, std::ios::binary);
-        if (save.is_open()) {
-            save.read(reinterpret_cast<char*>(PRGRam.data()), PRGRam.size());
-        }
+            return false; // Fail load if mapper is unknown
     }
 
     romLoad = true;
-    ifs.close();
+    return true;
 }
 
 bool Cartridge::SaveBattery() {

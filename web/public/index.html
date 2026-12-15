@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NESemu</title>
+  <meta name="description" content="A cycle-accurate NES emulator written in C++ and running in your browser with WebAssembly.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700;800&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>NESemu.<span class="cursor" aria-hidden="true"></span></h1>
+  </header>
+
+  <main>
+    <section class="console" aria-label="Emulator">
+      <div class="screen" id="screen">
+        <canvas id="canvas" width="256" height="240" aria-label="Game screen"></canvas>
+
+        <div class="overlay" id="welcome">
+          <p class="overlay-title">Load a game.</p>
+          <p class="overlay-text">Open a <code>.nes</code> file or drop one anywhere on the page.
+            Games run locally in your browser and are never uploaded.</p>
+          <div class="overlay-actions">
+            <button class="btn primary" id="open-overlay">Open ROM</button>
+            <button class="btn" id="demo-overlay">Try the nestest demo</button>
+          </div>
+        </div>
+
+        <div class="overlay hidden" id="paused">
+          <p class="overlay-title">Paused.</p>
+          <p class="overlay-text">Press <kbd>P</kbd> or the Pause button to continue.</p>
+        </div>
+
+        <div class="drop hidden" id="drop">Drop the ROM to play</div>
+      </div>
+
+      <div class="toolbar" role="toolbar" aria-label="Emulator controls">
+        <button class="btn primary" id="open">Open ROM</button>
+        <button class="btn" id="pause" disabled>Pause</button>
+        <button class="btn" id="reset" disabled>Reset</button>
+        <button class="btn" id="fullscreen" disabled>Fullscreen</button>
+        <input type="file" id="file" accept=".nes" hidden>
+      </div>
+
+      <p class="status" id="status" role="status">No game loaded.</p>
+
+      <!-- Shown on touch screens -->
+      <div class="touch" id="touch" aria-hidden="true">
+        <div class="dpad">
+          <button data-btn="16" class="up">▲</button>
+          <button data-btn="64" class="left">◀</button>
+          <button data-btn="128" class="right">▶</button>
+          <button data-btn="32" class="down">▼</button>
+        </div>
+        <div class="meta">
+          <button data-btn="4">Select</button>
+          <button data-btn="8">Start</button>
+        </div>
+        <div class="ab">
+          <button data-btn="2" class="round">B</button>
+          <button data-btn="1" class="round">A</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="help">
+      <h2>Controls.</h2>
+      <table>
+        <tbody>
+          <tr><th>D-pad</th><td><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd></td></tr>
+          <tr><th>A / B</th><td><kbd>X</kbd> / <kbd>Z</kbd></td></tr>
+          <tr><th>Start / Select</th><td><kbd>Enter</kbd> / <kbd>Shift</kbd></td></tr>
+          <tr><th>Pause</th><td><kbd>P</kbd></td></tr>
+          <tr><th>Reset</th><td><kbd>R</kbd></td></tr>
+          <tr><th>Fullscreen</th><td><kbd>F</kbd></td></tr>
+        </tbody>
+      </table>
+    </aside>
+  </main>
+
+  <footer class="foot">
+    <a href="https://sakshamk.me">← sakshamk.me</a>
+  </footer>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

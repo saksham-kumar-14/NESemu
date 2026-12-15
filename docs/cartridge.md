@@ -50,6 +50,13 @@ Otherwise `"DiskDude!"` would turn mapper 2 into mapper 66.
 
 ## Loading (`Cartridge::Cartridge`)
 
+There are two constructors, and both use the same parser (`Cartridge::load(data, size)`):
+- `Cartridge(filename)` reads the file, parses it, then looks for a `.sav` next to it.
+- `Cartridge(data, size)` parses a ROM image already in memory. The browser build uses it, since a
+  web page has no filesystem.
+
+Parsing steps:
+
 1. Read the 16-byte header and check the magic.
 2. Detect NES 2.0 or a junk header (see above).
 3. Work out `prgBanks`, `chrBanks` and `mapperID`, including the extra NES 2.0 bits. The NES 2.0

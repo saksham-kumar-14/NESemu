@@ -11,6 +11,7 @@ How the emulator works, from loading a `.nes` file to putting pixels on screen.
 | [ppu.md](ppu.md) | PPU registers, the loopy `v/t/x/w` registers, VRAM map, mirroring, frame timing |
 | [testing.md](testing.md) | Test suite, nestest validation, accuracy test ROMs, how to build and run |
 | [overview.md](overview.md) | Original learning notes (cartridge/CPU walkthrough) |
+| [../web/README.md](../web/README.md) | The browser version: WebAssembly build, JavaScript frontend, deploying to GitHub Pages |
 
 Per-phase change logs live at the repo root: [`../phase3.md`](../phase3.md), [`../phase4.md`](../phase4.md).
 
@@ -70,6 +71,7 @@ The CPU can't touch PPU memory directly. It goes through the PPU's registers at 
 | `src/mapper_007.h` | `Mapper_007` | AxROM (mapper 7): 32KB PRG bank, single-screen mirroring |
 | `src/render.cpp` | `main()` | SDL2 frontend: window, keyboard, frame loop |
 | `tools/testrom.cpp` | `main()` | Headless runner for accuracy test ROMs (`nes_testrom`) |
+| `web/nes_web.cpp` | C API | WebAssembly entry points for the browser frontend in `web/public/` |
 
 ### Ownership and wiring
 
