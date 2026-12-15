@@ -52,6 +52,18 @@ a:hover { color: var(--accent); }
   text-align: center;
 }
 
+.back {
+  display: block;
+  width: fit-content;
+  margin-bottom: 10px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: left;
+}
+
+.back:hover { color: var(--accent); }
+
 .top h1 {
   margin: 0;
   font-size: clamp(2rem, 5vw, 3.4rem);
@@ -86,7 +98,7 @@ a:hover { color: var(--accent); }
 main {
   max-width: var(--page-w);
   margin: 0 auto;
-  padding: 20px 16px;
+  padding: 20px 16px 40px;
   display: grid;
   grid-template-columns: minmax(0, var(--screen-w)) 280px;
   justify-content: center;
@@ -253,13 +265,6 @@ main {
   text-align: right;
   color: var(--muted);
   white-space: nowrap;
-}
-
-.foot {
-  max-width: var(--page-w);
-  margin: 0 auto;
-  padding: 8px 16px 36px;
-  font-size: 0.9rem;
 }
 
 /* ---------- touch controls (phones / tablets) ---------- */
